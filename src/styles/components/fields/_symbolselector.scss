@@ -1,29 +1,59 @@
 @use '../../mixins' as *;
 
-.symbol-selector__toggle {
-  border: var(--border-default);
-  border-radius: var(--border-radius);
-  width: 80px;
-  cursor: pointer;
-  padding: var(--spacing-quarter-unit) var(--spacing-quarter-unit) 3px var(--spacing-quarter-unit);
-  @include clearfix();
+// The toggle looks like the other dropdowns (.Select__control): full width, the
+// current symbol and the caret on one line, vertically centred. Flex keeps that
+// when a host page makes svgs block-level (Tailwind's preflight does).
+.symbol-selector {
+  flex-grow: 1;
+  min-width: 0;
 }
 
-.symbol-selector__toggle--dark {
+.symbol-selector > .symbol-selector__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 6px 0 var(--spacing-half-unit);
+  background-color: var(--color-background-inputs);
+  border: var(--border-default);
+  border-radius: var(--border-radius);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--color-border-dark);
+  }
+}
+
+.symbol-selector > .symbol-selector__toggle--dark {
   background-color: var(--color-background-inverse);
 }
 
 .symbol-selector__toggle__option {
-  float: left;
+  display: flex;
+  align-items: center;
+  color: var(--color-text-active);
+  font-size: 12px;
+
+  svg {
+    display: block;
+  }
 }
 
 .symbol-selector__toggle__caret {
-  float: right;
-  fill: var(--color-text-light);
-  padding-top: var(--spacing-eighth-unit);
-  // prevent user agent override
-  width: 13px !important;
-  height: 13px !important;
+  flex-shrink: 0;
+  display: block;
+  fill: var(--color-rhino-medium-2);
+  // prevent user agent and host overrides
+  width: 18px !important;
+  height: 18px !important;
+}
+
+.symbol-selector__options {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: var(--spacing-quarter-unit);
 }
 
 .symbol-selector__menu {
@@ -38,10 +68,13 @@
 }
 
 .symbol-selector__item {
-  display: inline;
+  display: flex;
+  cursor: pointer;
 }
 
 .symbol-selector__symbol {
+  display: block;
+
   &:hover {
     background-color: var(--color-border-default);
   }
