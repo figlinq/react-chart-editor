@@ -4,18 +4,79 @@ import RadioBlocks from '../widgets/RadioBlocks';
 import Field from './Field';
 import {connectToContainer} from 'lib';
 
-const ErrorBars = (props, {localize: _}) => {
+// Plotly's error bar attributes that hold data, read only when type is 'data'.
+const DATA_ATTRS = ['array', 'arrayminus'];
+const NO_DATA_TYPES = ['percent', 'constant', 'sqrt'];
+
+/*
+ * The update for an error bar type, one key per attribute path.
+ * - A type without data (percent, constant, sqrt) clears array and arrayminus
+ *   (null deletes them): that type does not read them, and a stale array would
+ *   stay in the figure as raw data. The column references (arraysrc,
+ *   arrayminussrc) stay, so a switch back to data brings the columns back.
+ * - A switch to data takes the numbers of the trace's columns from
+ *   dataSources, as the Custom Data field does; without a column that field
+ *   asks for one.
+ * `source`: {bars: the trace's own container, dataSources, toSrc, traceType}.
+ */
+export const errorBarTypeUpdate = (attr, type, source = {}) => {
+  const update = {[`${attr}.type`]: type};
+  if (NO_DATA_TYPES.includes(type)) {
+    DATA_ATTRS.forEach((key) => {
+      update[`${attr}.${key}`] = null;
+    });
+  }
+  const {bars, dataSources, toSrc, traceType} = source;
+  if (type === 'data' && bars && dataSources) {
+    DATA_ATTRS.forEach((key) => {
+      const src = bars[`${key}src`];
+      const column = src && dataSources[toSrc ? toSrc(src, traceType) : src];
+      if (Array.isArray(column)) {
+        update[`${attr}.${key}`] = column;
+      }
+    });
+  }
+  return update;
+};
+
+/*
+ * The update for an error bar mode (hidden, symmetric, asymmetric): only the
+ * attributes it changes, one key per attribute path. It never writes the
+ * container copied from Plotly's computed trace (fullValue): that copy holds a
+ * column's numbers in array/arrayminus but not arraysrc/arrayminussrc, so the
+ * trace would lose its column references and keep the numbers as raw data
+ * (figlinq/streambed#1688).
+ */
+export const errorBarModeUpdate = (attr, mode, fullValue = {}) => {
+  if (mode === 'hidden') {
+    return {[`${attr}.visible`]: false};
+  }
+  const update = {[`${attr}.visible`]: true, [`${attr}.symmetric`]: mode === 'symmetric'};
+  if (mode === 'asymmetric' && fullValue && fullValue.type === 'sqrt') {
+    // sqrt has no asymmetric form (Plotly ignores symmetric for it).
+    Object.assign(update, errorBarTypeUpdate(attr, 'percent'));
+  }
+  return update;
+};
+
+const ErrorBars = (props, {localize: _, dataSources, srcConverters}) => {
   const updatePlot = (value) => {
-    if (value === 'symmetric') {
-      props.updatePlot({...props.fullValue, visible: true, symmetric: true});
+    if (props.updateContainer) {
+      props.updateContainer(errorBarModeUpdate(props.attr, value, props.fullValue));
     }
+  };
 
-    if (value === 'asymmetric') {
-      props.updatePlot({...props.fullValue, visible: true, symmetric: false});
-    }
-
-    if (value === 'hidden') {
-      props.updatePlot({...props.fullValue, visible: false});
+  const setType = (type) => {
+    if (props.updateContainer) {
+      const trace = props.container || {};
+      props.updateContainer(
+        errorBarTypeUpdate(props.attr, type, {
+          bars: trace[props.attr],
+          dataSources,
+          toSrc: srcConverters ? srcConverters.toSrc : null,
+          traceType: trace.type,
+        })
+      );
     }
   };
 
@@ -114,6 +175,7 @@ const ErrorBars = (props, {localize: _}) => {
           <Radio
             label={_('Error Type')}
             attr={`${props.attr}.type`}
+            updatePlot={setType}
             options={[
               {
                 label: _('%'),
@@ -148,6 +210,7 @@ const ErrorBars = (props, {localize: _}) => {
           <Radio
             label={_('Error Type')}
             attr={`${props.attr}.type`}
+            updatePlot={setType}
             options={[
               {
                 label: _('%'),
@@ -189,12 +252,18 @@ const ErrorBars = (props, {localize: _}) => {
 
 ErrorBars.propTypes = {
   attr: PropTypes.string,
+  container: PropTypes.object,
   fullValue: PropTypes.object,
-  updatePlot: PropTypes.func,
+  updateContainer: PropTypes.func,
 };
 
 ErrorBars.contextTypes = {
   localize: PropTypes.func,
+  dataSources: PropTypes.object,
+  srcConverters: PropTypes.shape({
+    toSrc: PropTypes.func.isRequired,
+    fromSrc: PropTypes.func.isRequired,
+  }),
 };
 
 export default connectToContainer(ErrorBars);
