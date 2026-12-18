@@ -4,18 +4,117 @@ import RadioBlocks from '../widgets/RadioBlocks';
 import Field from './Field';
 import {connectToContainer} from 'lib';
 
-const ErrorBars = (props, {localize: _}) => {
+// Plotly's error bar attributes that hold data, read only when type is 'data'.
+const DATA_ATTRS = ['array', 'arrayminus'];
+const NO_DATA_TYPES = ['percent', 'constant', 'sqrt'];
+
+/*
+ * The update for an error bar type, one key per attribute path.
+ * - A type without data (percent, constant, sqrt) clears array and arrayminus
+ *   (null deletes them): that type does not read them, and a stale array would
+ *   stay in the figure as raw data. The column references (arraysrc,
+ *   arrayminussrc) stay, so a switch back to data brings the columns back.
+ * - A switch to data takes the numbers of the trace's columns from
+ *   dataSources, as the Custom Data field does; without a column that field
+ *   asks for one.
+ * `source`: {bars, dataSources, toSrc, traceType}. `bars` is one trace's own
+ * container (never the multi-valued copy of several traces: see sharedColumns).
+ * A reference that toSrc cannot read, or a column not in dataSources, gives
+ * the type alone.
+ */
+export const errorBarTypeUpdate = (attr, type, source = {}) => {
+  const update = {[`${attr}.type`]: type};
+  if (NO_DATA_TYPES.includes(type)) {
+    DATA_ATTRS.forEach((key) => {
+      update[`${attr}.${key}`] = null;
+    });
+  }
+  const {bars, dataSources, toSrc, traceType} = source;
+  if (type === 'data' && bars && dataSources) {
+    DATA_ATTRS.forEach((key) => {
+      const src = bars[`${key}src`];
+      let column = null;
+      if (src) {
+        try {
+          column = dataSources[toSrc ? toSrc(src, traceType) : src];
+        } catch (e) {
+          column = null;
+        }
+      }
+      if (Array.isArray(column)) {
+        update[`${attr}.${key}`] = column;
+      }
+    });
+  }
+  return update;
+};
+
+/*
+ * The column references the selected traces' `attr` bars have in common, as
+ * one container: {arraysrc, arrayminussrc}, each only when every trace has
+ * the same one. One update goes to all selected traces, so a column one trace
+ * does not read must not be written into the others as raw numbers.
+ */
+export const sharedColumns = (attr, traces) => {
+  const shared = {};
+  DATA_ATTRS.forEach((key) => {
+    const srcs = traces.map((trace) => (trace && trace[attr] ? trace[attr][`${key}src`] : null));
+    const first = JSON.stringify(srcs[0]);
+    if (srcs[0] && srcs.every((src) => src && JSON.stringify(src) === first)) {
+      shared[`${key}src`] = srcs[0];
+    }
+  });
+  return shared;
+};
+
+/*
+ * The update for an error bar mode (hidden, symmetric, asymmetric): only the
+ * attributes it changes, one key per attribute path. It never writes the
+ * container copied from Plotly's computed trace (fullValue): that copy holds a
+ * column's numbers in array/arrayminus but not arraysrc/arrayminussrc, so the
+ * trace would lose its column references and keep the numbers as raw data
+ * (figlinq/streambed#1688).
+ */
+export const errorBarModeUpdate = (attr, mode, fullValue = {}) => {
+  if (mode === 'hidden') {
+    return {[`${attr}.visible`]: false};
+  }
+  const update = {[`${attr}.visible`]: true, [`${attr}.symmetric`]: mode === 'symmetric'};
+  if (mode === 'asymmetric' && fullValue && fullValue.type === 'sqrt') {
+    // sqrt has no asymmetric form (Plotly ignores symmetric for it).
+    Object.assign(update, errorBarTypeUpdate(attr, 'percent'));
+  }
+  return update;
+};
+
+const ErrorBars = (props, context) => {
+  const {localize: _, dataSources, srcConverters, data, traceIndexes} = context;
   const updatePlot = (value) => {
-    if (value === 'symmetric') {
-      props.updatePlot({...props.fullValue, visible: true, symmetric: true});
+    if (props.updateContainer) {
+      props.updateContainer(errorBarModeUpdate(props.attr, value, props.fullValue));
     }
+  };
 
-    if (value === 'asymmetric') {
-      props.updatePlot({...props.fullValue, visible: true, symmetric: false});
-    }
-
-    if (value === 'hidden') {
-      props.updatePlot({...props.fullValue, visible: false});
+  const setType = (type) => {
+    if (props.updateContainer) {
+      const trace = props.container || {};
+      // With several traces selected the container is their merged copy: read
+      // each trace's own bars instead.
+      const bars =
+        Array.isArray(traceIndexes) && traceIndexes.length > 1 && Array.isArray(data)
+          ? sharedColumns(
+              props.attr,
+              traceIndexes.map((i) => data[i])
+            )
+          : trace[props.attr];
+      props.updateContainer(
+        errorBarTypeUpdate(props.attr, type, {
+          bars,
+          dataSources,
+          toSrc: srcConverters ? srcConverters.toSrc : null,
+          traceType: trace.type,
+        })
+      );
     }
   };
 
@@ -114,6 +213,7 @@ const ErrorBars = (props, {localize: _}) => {
           <Radio
             label={_('Error Type')}
             attr={`${props.attr}.type`}
+            updatePlot={setType}
             options={[
               {
                 label: _('%'),
@@ -148,6 +248,7 @@ const ErrorBars = (props, {localize: _}) => {
           <Radio
             label={_('Error Type')}
             attr={`${props.attr}.type`}
+            updatePlot={setType}
             options={[
               {
                 label: _('%'),
@@ -189,12 +290,20 @@ const ErrorBars = (props, {localize: _}) => {
 
 ErrorBars.propTypes = {
   attr: PropTypes.string,
+  container: PropTypes.object,
   fullValue: PropTypes.object,
-  updatePlot: PropTypes.func,
+  updateContainer: PropTypes.func,
 };
 
 ErrorBars.contextTypes = {
   localize: PropTypes.func,
+  data: PropTypes.array,
+  traceIndexes: PropTypes.array,
+  dataSources: PropTypes.object,
+  srcConverters: PropTypes.shape({
+    toSrc: PropTypes.func.isRequired,
+    fromSrc: PropTypes.func.isRequired,
+  }),
 };
 
 export default connectToContainer(ErrorBars);

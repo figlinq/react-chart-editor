@@ -33,16 +33,7 @@ export default class SymbolSelector extends Component {
     const {markerColor, borderColor, symbolOptions, value} = this.props;
     const currentSymbol = symbolOptions.find((symbol) => symbol.value === value);
     if (!currentSymbol) {
-      return (
-        <span
-          style={{
-            paddingTop: '5px',
-            paddingLeft: '15px',
-          }}
-        >
-          {'-'}
-        </span>
-      );
+      return <span>{'-'}</span>;
     }
 
     const symbolStyle = {
@@ -95,12 +86,12 @@ export default class SymbolSelector extends Component {
     });
 
     return (
-      <div>
+      <div className="symbol-selector">
         <div className={toggleClass} onClick={this.togglePanel}>
-          <span className="symbol-selector__toggle_option">{this.renderActiveOption()}</span>
+          <span className="symbol-selector__toggle__option">{this.renderActiveOption()}</span>
           <Icon path={mdiMenuDown} className="symbol-selector__toggle__caret" />
         </div>
-        {isOpen && this.renderOptions()}
+        {isOpen && <div className="symbol-selector__options">{this.renderOptions()}</div>}
       </div>
     );
   }
