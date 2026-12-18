@@ -12,7 +12,7 @@
     "build:translation-keys": "node scripts/findTranslationKeys.js",
     "build:combined-translation-keys": "npm run build:translation-keys && node scripts/combineTranslationKeys.js",
     "build:css": "mkdirp lib && sass src/styles/main.scss:lib/react-chart-editor.css && postcss lib/react-chart-editor.css -o lib/react-chart-editor.min.css ",
-    "build:js": "mkdirp lib && NODE_ENV=production babel src --out-dir lib --ignore=__tests__/* --source-maps",
+    "build:js": "mkdirp lib && NODE_ENV=production babel src --out-dir lib --ignore \"src/**/__tests__/**\" --source-maps",
     "build": "rimraf lib && mkdir lib && npm run build:js && npm run build:css && npm run build:combined-translation-keys",
     "watch": "webpack serve --hot --mode development",
     "prepublishOnly": "npm run build",
