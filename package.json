@@ -172,5 +172,8 @@
   },
   "resolutions": {
     "cheerio": "0.22.0"
+  },
+  "overrides": {
+    "cheerio": "1.0.0-rc.12"
   }
 }
