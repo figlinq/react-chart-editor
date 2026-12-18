@@ -4,7 +4,11 @@
  * radio write only the attributes they change, so a trace keeps its column
  * references (arraysrc, arrayminussrc). Real EditorControls and Plotly.
  */
-import ErrorBars, {errorBarModeUpdate, errorBarTypeUpdate} from '../ErrorBars';
+import ErrorBars, {errorBarModeUpdate, errorBarTypeUpdate, sharedColumns} from '../ErrorBars';
+import plotly3d from 'plotly.js/lib/core';
+import scatter3d from 'plotly.js/lib/scatter3d';
+import Plots from 'plotly.js/src/plots/plots';
+import {dfltConfig} from 'plotly.js/src/plot_api/plot_config';
 import {PlotlySection} from '../../containers';
 import {TestEditor, plotly, setupGraphDiv} from 'lib/test-utils';
 import {connectTraceToPlot} from 'lib';
@@ -14,6 +18,7 @@ import DropdownWidget from '../../widgets/Dropdown';
 import {UnconnectedRadio} from '../Radio';
 
 const Trace = connectTraceToPlot(PlotlySection);
+plotly3d.register(scatter3d);
 
 const PLUS = 'sd';
 const MINUS = 'sdLow';
@@ -51,22 +56,31 @@ const bar = (more = {}) => ({
 
 // The editor as a host mounts it: each update is applied to gd.data, Plotly
 // recomputes _fullData and the editor renders again.
-function open(trace, attr) {
-  const graphDiv = setupGraphDiv({data: [trace], layout: {}});
+// `trace` may be a list: all its traces are then selected together, as the
+// Style panel's "By Type" group mounts them. `options`: {srcConverters,
+// plotlyLib, graphDiv} (scatter3d needs the gl3d bundle and a graphDiv made
+// without WebGL).
+function open(trace, attr, options = {}) {
+  const traces = Array.isArray(trace) ? trace : [trace];
+  const lib = options.plotlyLib || plotly;
+  const graphDiv = options.graphDiv || setupGraphDiv({data: traces, layout: {}});
   const payloads = [];
-  const onUpdate = (data, layout) => {
-    plotly.react(graphDiv, data, layout);
-  };
+  const onUpdate =
+    options.onUpdate ||
+    ((data, layout) => {
+      lib.react(graphDiv, data, layout);
+    });
   const wrapper = mount(
     <TestEditor
-      plotly={plotly}
+      plotly={lib}
       graphDiv={graphDiv}
+      srcConverters={options.srcConverters}
       dataSources={DATA_SOURCES}
       dataSourceOptions={DATA_SOURCE_OPTIONS}
       beforeUpdateTraces={(payload) => payloads.push(JSON.parse(JSON.stringify(payload)))}
       onUpdate={onUpdate}
     >
-      <Trace traceIndexes={[0]}>
+      <Trace traceIndexes={traces.map((t, i) => i)}>
         <ErrorBars attr={attr} />
       </Trace>
     </TestEditor>
@@ -352,6 +366,104 @@ describe('<ErrorBars>', () => {
     });
   });
 
+  describe('several traces selected (one update for all)', () => {
+    const OTHER = 'sdOther';
+    const twoBars = (first, second) => [
+      bar({error_y: {visible: true, type: 'percent', value: 10, ...first}}),
+      bar({error_y: {visible: true, type: 'percent', value: 10, ...second}}),
+    ];
+
+    it('the same column in every trace: Data brings it back in each', () => {
+      const ed = open(twoBars({arraysrc: PLUS}, {arraysrc: PLUS}), 'error_y');
+      ed.setType(TYPES.data);
+      expect(ed.payloads[0]).toEqual({
+        update: {'error_y.type': 'data', 'error_y.array': DATA_SOURCES[PLUS]},
+        traceIndexes: [0, 1],
+      });
+      [0, 1].forEach((i) =>
+        expect(ed.graphDiv.data[i].error_y).toMatchObject({
+          type: 'data',
+          arraysrc: PLUS,
+          array: DATA_SOURCES[PLUS],
+        })
+      );
+      ed.unmount();
+    });
+
+    it('different columns: the type alone, no trace gets another trace numbers', () => {
+      const ed = open(twoBars({arraysrc: PLUS}, {arraysrc: OTHER}), 'error_y');
+      ed.setType(TYPES.data);
+      expect(ed.payloads[0].update).toEqual({'error_y.type': 'data'});
+      expect(ed.graphDiv.data[0].error_y.array).toBeUndefined();
+      expect(ed.graphDiv.data[1].error_y.array).toBeUndefined();
+      expect(ed.graphDiv.data[1].error_y.arraysrc).toBe(OTHER);
+      ed.unmount();
+    });
+
+    it('one trace without a column: the type alone, no raw array in that trace', () => {
+      const ed = open(twoBars({arraysrc: PLUS}, {}), 'error_y');
+      ed.setType(TYPES.data);
+      expect(ed.payloads[0].update).toEqual({'error_y.type': 'data'});
+      ['array', 'arraysrc'].forEach((key) =>
+        expect(ed.graphDiv.data[1].error_y[key]).toBeUndefined()
+      );
+      ed.unmount();
+    });
+  });
+
+  describe('error_z on scatter3d', () => {
+    // jsdom has no WebGL: the editor reads gd.data and the computed
+    // _fullData, which Plotly's supplyDefaults fills without drawing.
+    // jsdom has no WebGL: Plotly's supplyDefaults fills _fullData (all the
+    // editor reads) without drawing the 3D scene.
+    const plot3d = (gd) => {
+      gd._context = {...dfltConfig};
+      Plots.supplyDefaults(gd);
+    };
+    const make3d = (errorZ) => {
+      const gd = document.createElement('div');
+      gd.data = [
+        {
+          type: 'scatter3d',
+          mode: 'markers',
+          x: [1, 2, 3],
+          y: [1, 2, 3],
+          z: [4, 5, 6],
+          error_z: errorZ,
+        },
+      ];
+      gd.layout = {};
+      plot3d(gd);
+      return gd;
+    };
+
+    it('mode buttons and type keep the column, Data brings it back', () => {
+      const gd = make3d(fromColumn());
+      const ed = open(gd.data[0], 'error_z', {
+        plotlyLib: plotly3d,
+        graphDiv: gd,
+        onUpdate: () => plot3d(gd),
+      });
+      ed.setMode(MODES.asymmetric);
+      expect(ed.payloads[0].update).toEqual({
+        'error_z.visible': true,
+        'error_z.symmetric': false,
+      });
+      expect(gd.data[0].error_z.arraysrc).toBe(PLUS);
+      ed.setType(TYPES.constant);
+      expect(gd.data[0].error_z.array).toBeUndefined();
+      expect(gd.data[0].error_z.arraysrc).toBe(PLUS);
+      expect(gd._fullData[0].error_z.type).toBe('constant');
+      ed.setType(TYPES.data);
+      expect(gd.data[0].error_z).toMatchObject({
+        type: 'data',
+        arraysrc: PLUS,
+        array: DATA_SOURCES[PLUS],
+      });
+      ed.unmount();
+    });
+  });
+
   describe('update helpers', () => {
     it('errorBarModeUpdate never copies the computed container', () => {
       const full = {visible: true, type: 'data', array: [1, 2], arrayminus: [3], _private: 1};
@@ -375,6 +487,33 @@ describe('<ErrorBars>', () => {
           'error_x.arrayminus': null,
         })
       );
+    });
+
+    it('sharedColumns keeps only the references every trace has', () => {
+      const t = (bars) => ({error_y: bars});
+      expect(sharedColumns('error_y', [t({arraysrc: 'a'}), t({arraysrc: 'a'})])).toEqual({
+        arraysrc: 'a',
+      });
+      expect(
+        sharedColumns('error_y', [
+          t({arraysrc: 'a', arrayminussrc: 'b'}),
+          t({arraysrc: 'c', arrayminussrc: 'b'}),
+        ])
+      ).toEqual({arrayminussrc: 'b'});
+      expect(sharedColumns('error_y', [t({arraysrc: 'a'}), {}])).toEqual({});
+    });
+
+    it('errorBarTypeUpdate: a reference toSrc cannot read gives the type alone', () => {
+      const toSrc = () => {
+        throw new Error('Bad src');
+      };
+      expect(
+        errorBarTypeUpdate('error_y', 'data', {
+          bars: {arraysrc: 'a'},
+          dataSources: {a: [1]},
+          toSrc,
+        })
+      ).toEqual({'error_y.type': 'data'});
     });
 
     it('errorBarTypeUpdate to data reads the columns through srcConverters', () => {
