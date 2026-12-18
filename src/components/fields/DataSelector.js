@@ -4,7 +4,7 @@ import {Component} from 'react';
 import Field from './Field';
 import nestedProperty from 'plotly.js/src/lib/nested_property';
 import {connectToContainer, maybeAdjustSrc, maybeTransposeData} from 'lib';
-import {TRANSFORMS_LIST} from 'lib/constants';
+import {MULTI_VALUED, TRANSFORMS_LIST} from 'lib/constants';
 import {getColumnNames} from 'lib/dereference';
 
 export function attributeIsData(meta = {}) {
@@ -29,9 +29,14 @@ export class UnconnectedDataSelector extends Component {
 
     this.srcAttr = props.attr + 'src';
     this.srcProperty = nestedProperty(props.container, this.srcAttr).get();
-    this.fullValue = this.context.srcConverters
-      ? this.context.srcConverters.toSrc(this.srcProperty, props.container?.type)
-      : this.srcProperty;
+    // Several traces with different columns (a grouped selection): no single
+    // column to show, and a host's toSrc cannot read the multi-valued marker.
+    this.fullValue =
+      this.srcProperty === MULTI_VALUED
+        ? null
+        : this.context.srcConverters
+        ? this.context.srcConverters.toSrc(this.srcProperty, props.container?.type)
+        : this.srcProperty;
 
     this.is2D = false;
     if (props.container) {

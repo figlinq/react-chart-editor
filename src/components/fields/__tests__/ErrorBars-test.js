@@ -409,6 +409,27 @@ describe('<ErrorBars>', () => {
       );
       ed.unmount();
     });
+
+    it('different columns with a host toSrc that refuses unknown srcs: no error, type alone', () => {
+      // As Figlinq's toEditorSrc: it throws on anything that is not a column reference.
+      const srcConverters = {
+        toSrc: (src) => {
+          if (typeof src !== 'string' || !(src in DATA_SOURCES)) {
+            throw new Error(`Bad src: ${src}`);
+          }
+          return src;
+        },
+        fromSrc: (src) => src,
+      };
+      const ed = open(twoBars({arraysrc: PLUS}, {arraysrc: MINUS}), 'error_y', {srcConverters});
+      ed.setType(TYPES.data);
+      expect(ed.payloads[0].update).toEqual({'error_y.type': 'data'});
+      expect(ed.graphDiv.data[0].error_y).toMatchObject({type: 'data', arraysrc: PLUS});
+      expect(ed.graphDiv.data[1].error_y).toMatchObject({type: 'data', arraysrc: MINUS});
+      // The Custom Data field shows no single column for the group.
+      expect(ed.columnFieldShown()).toBe(true);
+      ed.unmount();
+    });
   });
 
   describe('error_z on scatter3d', () => {
